@@ -657,7 +657,7 @@ def calculate_zonal_stats(data_array, admin_boundaries, stat='mean'):
         # This is an experimental direct approach without rasterstats
         try:
             import numpy as np
-            from shapely.geometry import Point
+            from shapely import contains_xy
             
             # Create a simple zonal statistics approach using point sampling
             print("Attempting direct sampling approach...")
@@ -674,16 +674,18 @@ def calculate_zonal_stats(data_array, admin_boundaries, stat='mean'):
             
             for idx, row in admin_boundaries_copy.iterrows():
                 geom = row.geometry
-                # Sample points within the geometry
+                # Select every grid cell whose centre falls within the geometry.
+                # Only the geometry's bounding box is searched, which keeps this
+                # fast on the global 0.25 degree grid without skipping cells.
                 mask = np.zeros_like(arr_copy.values, dtype=bool)
-                
-                # For efficiency, sample a subset of points
-                sample_step = max(1, int(len(lats) * len(lons) / 10000))
-                for i in range(0, len(lats), sample_step):
-                    for j in range(0, len(lons), sample_step):
-                        point = Point(lon_grid[i, j], lat_grid[i, j])
-                        if geom.contains(point):
-                            mask[i, j] = True
+                minx, miny, maxx, maxy = geom.bounds
+                rows = np.where((lats >= miny) & (lats <= maxy))[0]
+                cols = np.where((lons >= minx) & (lons <= maxx))[0]
+                if len(rows) > 0 and len(cols) > 0:
+                    window = np.ix_(rows, cols)
+                    mask[window] = contains_xy(geom, lon_grid[window], lat_grid[window])
+                # Leave out cells with no data (e.g. sea cells along the coast)
+                mask &= ~np.isnan(arr_copy.values)
                 
                 # Calculate mean for this polygon
                 if np.any(mask):
